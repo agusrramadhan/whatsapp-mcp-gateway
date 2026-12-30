@@ -1,0 +1,26 @@
+// Separate scope and local grant wrapper for Baileys 7.3.1. No socket is created here.
+import {createHash} from 'node:crypto';import {TargetedHistory} from './targeted-history-core.staged.mjs';
+const digest=x=>createHash('sha256').update(x).digest('hex');
+const reply=(id,value)=>({jsonrpc:'2.0',id,result:{content:[{type:'text',text:JSON.stringify(value)}]}}),deny=(id)=>({jsonrpc:'2.0',id,error:{code:-32602,message:'Targeted history not authorized, pending, expired or unavailable'}});
+export const HISTORY_SCOPE='owner_history';
+export const targetedTools=[{name:'request_targeted_chat_history',description:'Request one bounded page of older text for the exact locally authorized room and verified anchor. Read only; max 10 per page, up to 30 total if the owner explicitly granted that context. No bulk, unsolicited history, or group sending.',inputSchema:{type:'object',properties:{room_id:{type:'string'},count:{type:'integer',minimum:1,maximum:10}},required:['room_id','count'],additionalProperties:false},annotations:{readOnlyHint:true}},{name:'read_targeted_chat_history_page',description:'Collect one previously requested page of targeted text history by its correlated request ID. Does not include other chats or media.',inputSchema:{type:'object',properties:{room_id:{type:'string'},request_id:{type:'string'}},required:['room_id','request_id'],additionalProperties:false},annotations:{readOnlyHint:true}}];
+// All inputs obtained locally. Crucially, verify participant identity through full PN/LID aliases, never equal numeric prefixes.
+export async function verifyTargetRoom({room,resolveContact,groupMetadata,ownerIds,norm=x=>x}){
+ if(!room||room.historicalConsent!==true)return null;
+ if(room.kind==='direct'){const c=await resolveContact(room.contactId);if(!c?.aware||!c.verified||c.historyConsent!==true||!c.ids?.size)return null;const ids=new Set([...c.ids].map(norm));return {verified:true,consent:true,kind:'direct',jids:ids,binding:digest([...ids].sort().join('|'))};}
+ if(room.kind!=='group'||room.allParticipantsConsented!==true||typeof room.jid!=='string'||!room.jid.endsWith('@g.us')||!Array.isArray(room.memberIds)||!room.memberIds.length||!ownerIds?.size)return null;
+ const metadata=await groupMetadata(room.jid);if(metadata?.id!==room.jid||!Array.isArray(metadata.participants)||metadata.participants.length<2||metadata.size!==undefined&&metadata.size!==metadata.participants.length)return null;
+ const roster=[{id:'owner',ids:new Set([...ownerIds].map(norm))}];for(const id of room.memberIds){const c=await resolveContact(id);if(!c?.aware||!c.verified||c.historyConsent!==true||!c.ids?.size)return null;roster.push({id,ids:new Set([...c.ids].map(norm))});}
+ const covered=new Set(),participants=new Set();for(const member of metadata.participants){const aliases=[member.id,member.lid,member.phoneNumber].filter(x=>typeof x==='string'&&x.includes('@')).map(norm);const matches=roster.filter(r=>aliases.some(x=>r.ids.has(x)));if(matches.length!==1||covered.has(matches[0].id))return null;covered.add(matches[0].id);for(const x of matches[0].ids)participants.add(x);}
+ if(covered.size!==roster.length||!covered.has('owner'))return null;return {verified:true,consent:true,kind:'group',groupJid:room.jid,jids:new Set([room.jid]),participants,allParticipantsConsented:true,binding:digest(room.jid+'|'+[...participants].sort().join('|'))};
+}
+// Config hooks must be installed before creating the existing single socket. The callback drops all noncorrelated notifications BEFORE download.
+export function prepareTargetedHistory({getSocket,verify,connected,onDemandType,clock=Date.now}){
+ const core=new TargetedHistory({verify,connected,onDemandType,clock,fetch:(count,key,ms)=>getSocket().fetchMessageHistory(count,key,ms)});
+ return {core,socketOptions:{syncFullHistory:false,shouldSyncHistoryMessage:n=>core.allowNotification(n)},bind(socket){socket.ev.on('messaging-history.set',ev=>core.received(ev).catch(()=>{}));socket.ev.on('group-participants.update',ev=>{if(core.current?.kind==='group'&&ev.id===core.current.groupJid)core.close()});socket.ev.on('connection.update',ev=>{if(ev.connection==='close')core.close()});socket.ev.on('messages.upsert',({messages,type})=>{if(type==='notify')for(const m of messages)core.observe({key:m.key,timestampMs:Number(m.messageTimestamp)*1000,notify:true})});},
+  // A pre-existing adapter can combine its exact selected chat predicate with this one; never open all JIDs.
+  allowedRoomJid(jid){core.clean();return !!core.current?.jids.has(jid)},
+  // Scope is read from authenticated server token metadata, not a tool argument.
+  async rpc(req,scope){const id=req.id,p=req.params??{},a=p.arguments??{},scoped=typeof scope==='string'&&scope.split(/\s+/).includes(HISTORY_SCOPE);if(!scoped)return deny(id);if(req.method==='tools/list')return {jsonrpc:'2.0',id,result:{tools:targetedTools}};if(req.method!=='tools/call')return deny(id);try{if(p.name==='request_targeted_chat_history'&&Object.keys(a).every(k=>['room_id','count'].includes(k)))return reply(id,await core.request({roomId:a.room_id,count:a.count,ownerScope:true}));if(p.name==='read_targeted_chat_history_page'&&Object.keys(a).every(k=>['room_id','request_id'].includes(k)))return reply(id,await core.take({roomId:a.room_id,requestId:a.request_id,ownerScope:true}));}catch{}return deny(id)}
+ };
+}

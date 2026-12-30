@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {buildSelection,currentSelection,empty} from './selected-policy.mjs';
+const id=()=> 'contact-'+randomUUID(),a={id:id(),number:'123456789',aware:true,mode:'auto'},b={id:id(),number:'234567890',aware:false,mode:'auto'},c={id:id(),number:'345678901',aware:true,mode:'draft'},profiles={contacts:[a,b,c]};
+const now=100000;assert.throws(()=>buildSelection(profiles,[b.id],'auto',now+1000,true,now));
+assert.throws(()=>buildSelection(profiles,[a.id],'auto',now+1000,false,now));
+const s=buildSelection(profiles,[a.id,c.id],'auto',now+1000,true,now);
+assert.equal(currentSelection(s,profiles,now).contacts.size,2);assert.equal(currentSelection(s,profiles,now).chatRules[c.id].mode,'draft');
+assert.equal(currentSelection(s,profiles,now+1001).contacts.size,0);
+const edit={contacts:[{...a,number:'456789012'},b,c]};assert.equal(currentSelection(s,edit,now).contacts.has(a.id),false);
+assert.equal(currentSelection(s,{contacts:[{...a,mode:'off'},b,c]},now).contacts.has(a.id),false);
+assert.equal(currentSelection(empty(),profiles,now).contacts.size,0);
+console.log('PASS: explicit selection, consent and identity change revocation, draft, duration and master OFF.');
