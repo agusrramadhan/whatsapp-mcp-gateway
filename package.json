@@ -1,6 +1,6 @@
 {
   "name": "whatsapp-mcp-gateway",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Consent-gated personal WhatsApp MCP gateway (unofficial)",
@@ -9,12 +9,14 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test next/*.test.mjs",
+    "test": "node --test next/*.test.mjs next/unified-mcp-stage/*.test.mjs next/owner-on-demand-passphrase-session-stage/*.test.mjs",
     "pair": "node pilot/pair-account.mjs --account=main --confirm-main",
     "dashboard": "node longterm/dashboard.mjs --account=main",
     "gateway": "node gateway.mjs --account=main --confirm-main --dashboard-contacts --owner-manual-approved --owner-history-approved --owner-group-events-approved --owner-local-on-demand-approved",
     "local": "npm run gateway -- --local",
-    "on-demand": "node next/owner-on-demand-cli.mjs"
+    "on-demand": "node next/owner-on-demand-cli.mjs",
+    "enroll:unified": "bash next/owner-on-demand-passphrase-session-stage/enroll-public.sh",
+    "unified": "node gateway-unified.mjs --account=main --confirm-main --dashboard-contacts --owner-manual-approved --owner-history-approved --owner-group-events-approved --owner-passphrase-session-approved"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "7.3.1",

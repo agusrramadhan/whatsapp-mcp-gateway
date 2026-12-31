@@ -35,3 +35,12 @@
 **/sender-key-*.json
 **/device-list-*.json
 **/lid-mapping-*.json
+
+# Unified owner enrollment, monitor, auth state and attempts (never commit)
+**/.unified-owner/
+**/passphrase-session-ledger/
+**/passphrase-session-enrollment.json
+**/passphrase-attempts.json
+**/session-lock-monitor
+**/*oauth-digests*.json
+**/*resource-clients*.json
